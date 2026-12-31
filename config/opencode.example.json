@@ -1,0 +1,21 @@
+{
+  "mcp": {
+    "servers": {
+      "composio": {
+        "type": "remote",
+        "url": "https://connect.composio.dev/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer YOUR_COMPOSIO_API_KEY"
+        }
+      },
+      "viblo": {
+        "type": "local",
+        "command": [
+          "/usr/bin/python3",
+          "/home/uchita/.config/opencode/mcp/viblo/server.py"
+        ]
+      }
+    }
+  }
+}

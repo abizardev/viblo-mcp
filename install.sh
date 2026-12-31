@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
+VIBLO_DIR="${VIBLO_DIR:-$HOME/viblo}"
+MCP_DIR="${OPENCODE_MCP_DIR:-$HOME/.config/opencode/mcp/viblo}"
+
+mkdir -p "$VIBLO_DIR/driver.v2" "$MCP_DIR"
+cp "$REPO_DIR/helpers/vl.py" "$REPO_DIR/helpers/goultra.py" "$REPO_DIR/helpers/fase2.py" "$VIBLO_DIR/"
+cp "$REPO_DIR/helpers/driver.v2/f4.py" "$VIBLO_DIR/driver.v2/"
+if [ ! -f "$VIBLO_DIR/accounts.py" ]; then
+  cp "$REPO_DIR/helpers/accounts.example.py" "$VIBLO_DIR/accounts.py"
+  echo "Created $VIBLO_DIR/accounts.py — edit CARD/BILLING first."
+fi
+cp "$REPO_DIR/mcp/viblo/server.py" "$REPO_DIR/mcp/viblo/generation.py" "$MCP_DIR/"
+chmod +x "$MCP_DIR/server.py"
+echo "Installed MCP to $MCP_DIR and helpers to $VIBLO_DIR"
+echo "Next: pip install -r $REPO_DIR/requirements.txt"
+echo "Then add the viblo server to ~/.config/opencode/opencode.json (see README)."
