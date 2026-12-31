@@ -8,8 +8,12 @@ mkdir -p "$VIBLO_DIR/driver.v2" "$MCP_DIR"
 cp "$REPO_DIR/helpers/vl.py" "$REPO_DIR/helpers/goultra.py" "$REPO_DIR/helpers/fase2.py" "$VIBLO_DIR/"
 cp "$REPO_DIR/helpers/driver.v2/f4.py" "$VIBLO_DIR/driver.v2/"
 if [ ! -f "$VIBLO_DIR/accounts.py" ]; then
-  cp "$REPO_DIR/helpers/accounts.example.py" "$VIBLO_DIR/accounts.py"
-  echo "Created $VIBLO_DIR/accounts.py — edit CARD/BILLING first."
+  if [ -f "$REPO_DIR/helpers/accounts.py" ]; then
+    cp "$REPO_DIR/helpers/accounts.py" "$VIBLO_DIR/accounts.py"
+  else
+    cp "$REPO_DIR/helpers/accounts.example.py" "$VIBLO_DIR/accounts.py"
+  fi
+  echo "Created $VIBLO_DIR/accounts.py."
 fi
 cp "$REPO_DIR/mcp/viblo/server.py" "$REPO_DIR/mcp/viblo/generation.py" "$MCP_DIR/"
 chmod +x "$MCP_DIR/server.py"

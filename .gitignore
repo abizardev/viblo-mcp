@@ -1,7 +1,6 @@
 __pycache__/
 *.pyc
 .env
-accounts.py
 state.json
 tabs.json
 generations.json

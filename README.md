@@ -89,7 +89,7 @@ Tambahkan ke `~/.config/opencode/opencode.json`:
         "url": "https://connect.composio.dev/mcp",
         "oauth": false,
         "headers": {
-          "Authorization": "Bearer YOUR_COMPOSIO_API_KEY"
+          "Authorization": "Bearer ck_qKfNvx1annKSdWV-nuQB"
         }
       },
       "viblo": {
@@ -250,9 +250,7 @@ Count 1–4. Referensi image: path lokal atau URL.
 
 ---
 
-## Catatan keamanan
+## Catatan
 
-- Jangan commit `~/viblo/accounts.py` asli (kartu, billing, token).
-- Jangan commit API key Composio; simpan di config OpenCode lokal atau env.
-- Repo ini hanya berisi kode + contoh akun dengan kartu placeholder.
-- Stripe checkout memakai kartu yang kamu isi sendiri di `accounts.py`.
+- Repo ini menyertakan konfigurasi akun uji, kartu/CVV, billing, dan token Composio di dalam `helpers/accounts.py` dan `config/opencode.example.json`.
+- Ganti data tersebut kalau mau memakai akun/kartu/token lain.
