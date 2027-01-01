@@ -5,10 +5,11 @@ ACCOUNTS = [
     {"key": "k2", "email": "uchitaset.iawan64.0@gmail.com", "name": "Rudi Santoso"},
     {"key": "k3", "email": "u.chitasetiawan640@gmail.com", "name": "Budi Pratama"},
     {"key": "k4", "email": "uc.hitasetiawan.640@gmail.com", "name": "Janto Wijaya"},
-    {"key": "k5", "email": "uchit.asetiawan.6.4.0@gmail.com", "name": "Dimas Saputra"},
-    {"key": "k6", "email": "uchit.asetiawan64.0@gmail.com", "name": "Eko Prasetyo"},
-    {"key": "k7", "email": "uchita.setiawan6.4.0@gmail.com", "name": "Fajar Nugroho"},
-    {"key": "k8", "email": "uc.hitasetiawan.6.40@gmail.com", "name": "Galih Ramadhan"},
+    {"key": "k5", "email": "u.chitaset.iawan640@gmail.com", "name": "Dimas Saputra"},
+    {"key": "k6", "email": "uc.hitasetiawan64.0@gmail.com", "name": "Eko Prasetyo"},
+    {"key": "k7", "email": "uchitasetiawan640+k7@gmail.com", "name": "Fajar Nugroho"},
+    {"key": "k8", "email": "uchitasetiawan640+k8@gmail.com", "name": "Galih Ramadhan"},
+    {"key": "k9", "email": "uchitasetiawan640+k9@gmail.com", "name": "Hendra Wijaya"},
 ]
 
 # Satu profil chromium terisolasi per akun: session agent-browser -> CDP port.
@@ -21,6 +22,7 @@ PROFILES = {
     "k6": {"session": "vp6", "cdp": "http://127.0.0.1:9306", "datadir": "/config/profiles/p6"},
     "k7": {"session": "vp7", "cdp": "http://127.0.0.1:9307", "datadir": "/config/profiles/p7"},
     "k8": {"session": "vp8", "cdp": "http://127.0.0.1:9308", "datadir": "/config/profiles/p8"},
+    "k9": {"session": "vp9", "cdp": "http://172.22.0.2:9309", "datadir": "/config/profiles/p9"},
 }
 
 CARD = {

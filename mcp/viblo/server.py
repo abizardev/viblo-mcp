@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vl  # noqa: E402
 import accounts as ac  # noqa: E402
 import generation as vgen  # noqa: E402
+import hcaptcha as hcap  # noqa: E402
 
 DOCKER = "selkies-browser"
 PROFILE_DATA = {
@@ -39,11 +40,13 @@ PROFILE_DATA = {
     "k6": ("p6", 9229),
     "k7": ("p7", 9230),
     "k8": ("p8", 9231),
+    "k9": ("p9", 9232),
 }
-ALL_KEYS = ["k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8"]
+ALL_KEYS = ["k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9"]
 PROFILE_CONTAINER = {
     "k1": "selkies-browser", "k2": "selkies-browser", "k3": "selkies-browser", "k4": "selkies-browser",
     "k5": "selkies-browser2", "k6": "selkies-browser2", "k7": "selkies-browser2", "k8": "selkies-browser2",
+    "k9": "selkies-browser",
 }
 CONTAINERS = ["selkies-browser", "selkies-browser2"]
 
@@ -62,7 +65,7 @@ ZOOM_HOSTS = ["app.viblo.ai", "viblo.ai", "checkout.stripe.com", "hcaptcha.com"]
 ZOOM_DEFAULT_PERCENT = 25
 
 COMPOSIO_URL = "https://connect.composio.dev/mcp"
-COMPOSIO_CONFIG = os.environ.get("OPENCODE_CONFIG", os.path.expanduser("~/.config/opencode/opencode.json"))
+COMPOSIO_CONFIG = os.path.expanduser("~/.config/opencode/opencode.json")
 COMPOSIO_ACCOUNT = ac.OTP_INBOX
 
 STATE_FILE = os.path.join(VIBLO_DIR, "state.json")
@@ -756,6 +759,50 @@ async def tool_otp_verify(args):
     return await gather_keys(keys, one)
 
 
+async def fetch_subscription(key):
+    c = await vl.connect(cdp_url(key))
+    try:
+        target, sid, js = await page_session(c, ("viblo.ai", "app.viblo.ai"))
+        auth = json.loads(await js(READ_AUTH))
+        token = (auth.get("token") or "").strip()
+        user = auth.get("user") or {}
+        if token.startswith('"') and token.endswith('"'):
+            try:
+                token = json.loads(token)
+            except Exception:
+                pass
+        if not token or not user.get("id"):
+            sid, js = await navigate(c, target, sid, VIBLO_URL, wait=7)
+            auth = json.loads(await js(READ_AUTH))
+            token = (auth.get("token") or "").strip()
+            user = auth.get("user") or {}
+        if not token or not user.get("id"):
+            return {"error": "no-auth"}
+        s = await js(FETCH_USER_JS % (json.dumps(token), json.dumps(user["id"])))
+        return json.loads(s)
+    finally:
+        await c.ws.close()
+
+
+async def solve_captcha_one(key, trigger="start_trial", timeout=150):
+    res = await hcap.solve_checkout(cdp_url(key), trigger_javascript=trigger,
+                                    timeout=timeout)
+    out = {"solver": res}
+    if res.get("ok"):
+        sub = {}
+        for _ in range(4):
+            try:
+                sub = await fetch_subscription(key)
+            except Exception as e:
+                sub = {"err": f"{type(e).__name__}: {e}"}
+            if sub.get("pay") == 1:
+                break
+            await asyncio.sleep(2.5)
+        out["subscription"] = sub
+        out["paid"] = bool(sub.get("pay") == 1)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Checkout: Ultra -> Stripe -> fill card -> Start trial, stop at hCaptcha
 
@@ -818,26 +865,33 @@ async def tool_checkout_start(args):
     r2 = await asyncio.to_thread(run_viblo_script, "driver.v2/f4.py",
                                  ["--fill", "--only"] + reached, 240)
     out["fill_raw"] = (r2.stdout or "").splitlines()
-    r3 = await asyncio.to_thread(run_viblo_script, "driver.v2/f4.py",
-                                 ["--submit", "--only"] + reached, 240)
-    submit_lines = (r3.stdout or "").splitlines()
-    out["submit_raw"] = submit_lines
-    captcha = {}
-    for line in submit_lines:
-        m = re.match(r"^\[(k\d+)\]\s+(.*)$", line.strip())
-        if not m:
-            continue
-        k, rest = m.group(1), m.group(2)
-        hm = re.search(r"submit=(\w+)\s+hcaptcha=(\w+)\s+url=(\S+)", rest)
-        if hm:
-            captcha[k] = {"submit": hm.group(1),
-                          "hcaptcha": hm.group(2).lower() == "true",
-                          "url": hm.group(3)}
-    out["captcha"] = captcha
-    out["stage"] = "awaiting_hcaptcha"
-    out["note"] = ("Berhenti di hCaptcha. Operator menyelesaikan captcha, lalu panggil "
-                   "viblo_after_captcha.")
-    out["stderr"] = ((r1.stderr or "") + (r2.stderr or "") + (r3.stderr or ""))[-500:]
+    out["stderr"] = ((r1.stderr or "") + (r2.stderr or ""))[-500:]
+
+    # hCaptcha diselesaikan otomatis (NoneCap lewat CDP) lalu lanjut cancel/zoom/generator.
+    solved = await gather_keys(reached, solve_captcha_one)
+    out["captcha_solver"] = solved
+    paid = [k for k, v in solved.items() if isinstance(v, dict) and v.get("paid")]
+    if paid:
+        out["after"] = await tool_after_captcha({"keys": paid})
+        out["stage"] = "done"
+    else:
+        out["stage"] = "checkout-pending"
+        out["note"] = ("hCaptcha belum lolos otomatis; ulangi viblo_solve_captcha untuk akun "
+                       "yang masih di checkout.stripe.com.")
+    return out
+
+
+async def tool_solve_captcha(args):
+    keys = args.get("keys") or ALL_KEYS
+    timeout = int(args.get("timeout", 150))
+    trigger = args.get("trigger", "start_trial")
+    alive = ensure_profiles(keys)
+    if not all(alive.get(k) for k in keys):
+        return {"error": "ada profil offline", "profiles": alive}
+    out = await gather_keys(keys, lambda k: solve_captcha_one(k, trigger, timeout))
+    paid = [k for k, v in out.items() if isinstance(v, dict) and v.get("paid")]
+    if paid and args.get("auto_after", True):
+        out["_after"] = await tool_after_captcha({"keys": paid})
     return out
 
 
@@ -1059,7 +1113,7 @@ def write_zoom_prefs(percent):
         "import json,glob,os\n"
         f"z={level!r}\n"
         f"hosts={ZOOM_HOSTS!r}\n"
-        "for p in sorted(glob.glob('/config/profiles/p[1-8]/Default/Preferences')):\n"
+        "for p in sorted(glob.glob('/config/profiles/p*/Default/Preferences')):\n"
         "    d=json.load(open(p))\n"
         "    part=d.setdefault('partition',{})\n"
         "    part['per_host_zoom_levels']={'x':{h:{'last_modified':'0','zoom_level':z} for h in hosts}}\n"
@@ -1225,7 +1279,7 @@ def schema(props=None, required=None):
             "required": required or [], "additionalProperties": True}
 
 
-KEYS_PROP = {"type": "array", "items": {"type": "string"}, "description": "k1..k8; default semua"}
+KEYS_PROP = {"type": "array", "items": {"type": "string"}, "description": "k1..k9; default semua"}
 EMAILS_PROP = {"description": "Opsional: daftar 4 email urut k1..k4, atau object {\"k1\":...}."}
 
 TOOLS = [
@@ -1271,8 +1325,15 @@ TOOLS = [
     },
     {
         "name": "viblo_checkout_start",
-        "description": "Pilih Ultra, isi kartu Stripe, klik Start trial, lalu BERHENTI di hCaptcha untuk diselesaikan operator. Jangan lanjut sebelum captcha selesai.",
+        "description": "Pilih Ultra, isi kartu Stripe, klik Start trial, selesaikan hCaptcha otomatis (NoneCap + CDP), verifikasi premium, lalu lanjut cancel + zoom 25% + set generator Muse/20s/9:16/720p.",
         "inputSchema": schema({"keys": KEYS_PROP}),
+    },
+    {
+        "name": "viblo_solve_captcha",
+        "description": "Selesaikan hCaptcha checkout Stripe otomatis lewat NoneCap + CDP: klik Start trial, klik checkbox, solve challenge (area/tile/drag) sampai token keluar, verifikasi premium, lalu (default) jalankan after_captcha (cancel, zoom 25%, generator Muse 20s/9:16/720p).",
+        "inputSchema": schema({"keys": KEYS_PROP,
+                               "timeout": {"type": "integer", "default": 150},
+                               "auto_after": {"type": "boolean", "default": True}}),
     },
     {
         "name": "viblo_cancel_subscriptions",
@@ -1388,6 +1449,7 @@ DISPATCH = {
     "viblo_otp_fetch": tool_otp_fetch,
     "viblo_otp_verify": tool_otp_verify,
     "viblo_checkout_start": tool_checkout_start,
+    "viblo_solve_captcha": tool_solve_captcha,
     "viblo_cancel_subscriptions": tool_cancel_subscriptions,
     "viblo_set_generator": tool_set_generator,
     "viblo_set_zoom": tool_set_zoom,

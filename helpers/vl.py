@@ -7,7 +7,7 @@ import urllib.request
 import websockets
 
 CDP = os.environ.get("VL_CDP", "http://127.0.0.1:9223")
-STATE = os.path.join(os.environ.get("VIBLO_DIR", os.path.expanduser("~/viblo")), "state.json")
+STATE = os.path.expanduser("~/viblo/state.json")
 
 
 def load_state():
@@ -36,6 +36,7 @@ class Conn:
     def __init__(self, ws):
         self.ws = ws
         self.n = 0
+        self.events = []
 
     async def call(self, method, sid=None, **params):
         self.n += 1
@@ -45,10 +46,33 @@ class Conn:
         await self.ws.send(json.dumps(msg))
         while True:
             r = json.loads(await asyncio.wait_for(self.ws.recv(), 30))
-            if r.get("id") == self.n:
+            if r.get("id") == self.n and "method" not in r:
                 if "error" in r:
                     raise RuntimeError(r["error"])
                 return r.get("result", {})
+            self.events.append(r)
+
+    def pop_events(self, method=None):
+        if method is None:
+            out, self.events = self.events, []
+            return out
+        out = [e for e in self.events if e.get("method") == method]
+        self.events = [e for e in self.events if e.get("method") != method]
+        return out
+
+    async def pump(self, timeout=1.0):
+        """Baca event yang masuk selama timeout tanpa memanggil method CDP."""
+        deadline = asyncio.get_event_loop().time() + timeout
+        while True:
+            left = deadline - asyncio.get_event_loop().time()
+            if left <= 0:
+                return
+            try:
+                raw = await asyncio.wait_for(self.ws.recv(), left)
+            except asyncio.TimeoutError:
+                return
+            r = json.loads(raw)
+            self.events.append(r)
 
     async def click(self, sid, x, y):
         """Klik kiri di koordinat viewport. Dipakai tombol yang tidak rewel soal event."""

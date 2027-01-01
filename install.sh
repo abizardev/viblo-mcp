@@ -5,7 +5,7 @@ VIBLO_DIR="${VIBLO_DIR:-$HOME/viblo}"
 MCP_DIR="${OPENCODE_MCP_DIR:-$HOME/.config/opencode/mcp/viblo}"
 
 mkdir -p "$VIBLO_DIR/driver.v2" "$MCP_DIR"
-cp "$REPO_DIR/helpers/vl.py" "$REPO_DIR/helpers/goultra.py" "$REPO_DIR/helpers/fase2.py" "$VIBLO_DIR/"
+cp "$REPO_DIR/helpers/vl.py" "$REPO_DIR/helpers/goultra.py" "$REPO_DIR/helpers/fase2.py" "$REPO_DIR/helpers/hcsolve.py" "$VIBLO_DIR/"
 cp "$REPO_DIR/helpers/driver.v2/f4.py" "$VIBLO_DIR/driver.v2/"
 if [ ! -f "$VIBLO_DIR/accounts.py" ]; then
   if [ -f "$REPO_DIR/helpers/accounts.py" ]; then
@@ -15,7 +15,7 @@ if [ ! -f "$VIBLO_DIR/accounts.py" ]; then
   fi
   echo "Created $VIBLO_DIR/accounts.py."
 fi
-cp "$REPO_DIR/mcp/viblo/server.py" "$REPO_DIR/mcp/viblo/generation.py" "$MCP_DIR/"
+cp "$REPO_DIR/mcp/viblo/server.py" "$REPO_DIR/mcp/viblo/generation.py" "$REPO_DIR/mcp/viblo/hcaptcha.py" "$MCP_DIR/"
 chmod +x "$MCP_DIR/server.py"
 echo "Installed MCP to $MCP_DIR and helpers to $VIBLO_DIR"
 echo "Next: pip install -r $REPO_DIR/requirements.txt"

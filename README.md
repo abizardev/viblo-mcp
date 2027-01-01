@@ -3,8 +3,9 @@
 MCP server lokal untuk alur Viblo lengkap:
 
 - pembuatan akun + OTP otomatis lewat Gmail/Composio
-- pilih Ultra → Stripe checkout → berhenti di hCaptcha
-- lanjut setelah hCaptcha: cancel subscription, zoom Chrome 25%, buka Video Generator, set Muse Video 2.0 / 20s / 9:16 / 720p
+- pilih Ultra → Stripe checkout → isi kartu → hCaptcha diselesaikan otomatis
+  (NoneCap lewat CDP, tanpa extension di profil)
+- lanjut otomatis: cancel subscription, zoom Chrome 25%, buka Video Generator, set Muse Video 2.0 / 20s / 9:16 / 720p
 - generate video, extend video, generate image lewat backend API
 - output media langsung ke chat MCP: gambar inline, video = poster first frame inline + path `.mp4` yang bisa diklik
 
@@ -17,10 +18,12 @@ Semua tool akun berjalan paralel untuk banyak profil (`asyncio.gather`).
 ```text
 viblo-mcp/
 ├── mcp/viblo/
-│   ├── server.py        # MCP stdio server utama (18 tool)
+│   ├── server.py        # MCP stdio server utama (19 tool)
+│   ├── hcaptcha.py      # solver hCaptcha NoneCap + CDP (klik checkbox, area/tile/drag, verify)
 │   └── generation.py    # API-first video/extend/image + output media
 ├── helpers/
-│   ├── vl.py            # CDP helper
+│   ├── vl.py            # CDP helper (mendukung event CDP)
+│   ├── hcsolve.py       # salinan solver untuk dev/test manual
 │   ├── accounts.example.py  # contoh akun/profil (tanpa kartu asli)
 │   ├── goultra.py       # pilih Ultra (parallel)
 │   ├── fase2.py         # helper pilih plan
@@ -46,8 +49,9 @@ viblo-mcp/
    - container `selkies-browser` untuk profil `p1`–`p4`
    - container `selkies-browser2` untuk profil `p5`–`p8` (opsional kalau hanya 4 akun)
 4. CDP relay per profil sesuai `accounts.example.py`:
-   - `k1` 9301, `k2` 9302, `k3` 9303, `k4` 9304 → container `selkies-browser`
+   - `k1` 9301, `k2` 9302, `k3` 9303, `k4` 9304, `k9` 9309 → container `selkies-browser`
    - `k5` 9305, `k6` 9306, `k7` 9307, `k8` 9308 → container `selkies-browser2`
+   - tambahan `k9` butuh satu entri relay `(9309, 9232)` di `multi-relay.py` container `selkies-browser`
 5. `ffmpeg` untuk membuat poster first-frame video.
 6. Gmail + Composio MCP (wajib untuk OTP).
 
@@ -63,8 +67,8 @@ pip install -r requirements.txt
 ```
 
 `install.sh`:
-- menyalin `helpers/` ke `~/viblo/` (atau `$VIBLO_DIR`)
-- menyalin `mcp/viblo/server.py` + `generation.py` ke `~/.config/opencode/mcp/viblo/`
+- menyalin `helpers/` (termasuk `hcsolve.py`) ke `~/viblo/` (atau `$VIBLO_DIR`)
+- menyalin `mcp/viblo/server.py` + `generation.py` + `hcaptcha.py` ke `~/.config/opencode/mcp/viblo/`
 - membuat `~/viblo/accounts.py` dari `accounts.example.py` kalau belum ada
 
 Setelah install, edit `~/viblo/accounts.py`:
@@ -138,10 +142,14 @@ jadi kode OTP masuk ke satu inbox dan dibedakan dari `to`.
 | k2 | `uchitaset.iawan64.0@gmail.com` | Rudi Santoso |
 | k3 | `u.chitasetiawan640@gmail.com` | Budi Pratama |
 | k4 | `uc.hitasetiawan.640@gmail.com` | Janto Wijaya |
-| k5 | `uchit.asetiawan.6.4.0@gmail.com` | Dimas Saputra |
-| k6 | `uchit.asetiawan64.0@gmail.com` | Eko Prasetyo |
-| k7 | `uchita.setiawan6.4.0@gmail.com` | Fajar Nugroho |
-| k8 | `uc.hitasetiawan.6.40@gmail.com` | Galih Ramadhan |
+| k5 | `u.chitaset.iawan640@gmail.com` | Dimas Saputra |
+| k6 | `uc.hitasetiawan64.0@gmail.com` | Eko Prasetyo |
+| k7 | `uchitasetiawan640+k7@gmail.com` | Fajar Nugroho |
+| k8 | `uchitasetiawan640+k8@gmail.com` | Galih Ramadhan |
+| k9 | `uchitasetiawan640+k9@gmail.com` | Hendra Wijaya |
+
+Catatan: Viblo sekarang menolak alias titik Gmail yang sudah dipakai (`Requested user
+already exists`), jadi akun baru memakai plus-addressing `+k7`, `+k8`, `+k9`.
 
 OTP inbox: **`gmail_soma-header` → `uchitasetiawan640@gmail.com`**.
 
@@ -160,7 +168,8 @@ OTP inbox: **`gmail_soma-header` → `uchitasetiawan640@gmail.com`**.
 | `viblo_login_start` | kirim OTP ke akun yang sudah ada |
 | `viblo_otp_fetch` | ambil OTP terbaru dari Gmail via Composio |
 | `viblo_otp_verify` | ketik OTP + klik Verify (paralel semua key) |
-| `viblo_checkout_start` | pilih Ultra → isi kartu → Start trial → STOP di hCaptcha |
+| `viblo_checkout_start` | pilih Ultra → isi kartu → Start trial → solve hCaptcha otomatis → cancel + zoom + generator |
+| `viblo_solve_captcha` | solve hCaptcha checkout yang masih terbuka (NoneCap + CDP), opsional lanjut after_captcha |
 | `viblo_cancel_subscriptions` | cancel subscription via backend + verifikasi |
 | `viblo_set_generator` | buka Video Generator + set Muse 2.0 / 20s / 9:16 / 720p |
 | `viblo_set_zoom` | set zoom Chrome 25% via prefs + restart |
@@ -181,20 +190,27 @@ OTP inbox: **`gmail_soma-header` → `uchitasetiawan640@gmail.com`**.
 
 ## Alur pemakaian
 
-### 1. Akun sampai hCaptcha
+### 1. Akun sampai selesai (otomatis)
 
 ```text
 viblo_reset_profiles      (kalau mulai dari nol)
 viblo_signup_start
 viblo_otp_fetch
 viblo_otp_verify
-viblo_checkout_start      → BERHENTI di hCaptcha
+viblo_checkout_start      → checkout + solve hCaptcha + cancel + zoom + generator
 ```
 
-Operator menyelesaikan hCaptcha di tab Stripe, lalu:
+`viblo_checkout_start` mengklik Start trial, mengklik checkbox hCaptcha, menangkap
+`/getcaptcha` lewat hook XHR di frame challenge, memanggil
+`POST https://api.nonecap.com/v1/ext/recognize-tl` (API key NoneCap di
+`mcp/viblo/hcaptcha.py`), lalu menjalankan jawabannya lewat CDP:
+klik titik area (multi-page), klik tile, atau drag, lalu Verify. Setelah token keluar,
+subscription diverifikasi (`isPaymentComplete=1`) dan `viblo_after_captcha` dijalankan.
+
+Kalau checkout masih tertinggal di Stripe (mis. challenge timeout), panggil:
 
 ```text
-viblo_after_captcha
+viblo_solve_captcha({"keys":["k8"]})
 ```
 
 ### 2. Generate video
