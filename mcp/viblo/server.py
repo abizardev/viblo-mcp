@@ -959,6 +959,51 @@ async def tool_cancel_subscriptions(args):
         return await cancel_one(key)
     return await gather_keys(keys, one)
 
+CREDITS_JS = """(async()=>{
+  let tok=''; let user=null;
+  try{ const st=JSON.parse(localStorage.getItem('state')||'{}'); tok=(st.auth&&st.auth.token)||''; user=(st.auth&&st.auth.user)||null; }catch(e){}
+  if(!tok) tok=localStorage.getItem('viblo_auth_token')||localStorage.getItem('viblo_token')||'';
+  if(!user){ try{ user=JSON.parse(localStorage.getItem('viblo_user')||'null'); }catch(e){} }
+  if(!tok) return JSON.stringify({error:'no-auth'});
+  if(tok.startsWith('"')&&tok.endsWith('"')){ try{tok=JSON.parse(tok);}catch(e){} }
+  try{
+    const r=await fetch('https://backend.viblo.ai/api/fetch-credit-analytics',{
+      method:'POST',headers:{'Content-Type':'application/json','Authorization':tok},body:'{}'});
+    const j=await r.json().catch(()=>({})); const d=j.data||j;
+    return JSON.stringify({http:r.status,email:(user&&user.email)||null,ok:!!j.status,
+      credits_allocated:d.credits_allocated,credits_balance:d.credits_balance,
+      credits_used:d.credits_used,rendered_duration:d.rendered_duration,
+      ai_image_created:d.ai_image_created,ai_videos_created:d.ai_videos_created,
+      addons:d.credit_addonsData});
+  }catch(e){ return JSON.stringify({error:String(e)}); }
+})()"""
+
+
+async def credits_one(key):
+    c = await vl.connect(cdp_url(key))
+    try:
+        target, sid, js = await page_session(c, ("app.viblo.ai", "viblo.ai"))
+        url = await js("location.href") or ""
+        raw = await js(CREDITS_JS)
+        d = json.loads(raw) if raw else {"error": "no-result"}
+        if d.get("error") == "no-auth" and "app.viblo.ai" not in str(url):
+            sid, js = await navigate(c, target, sid, APP_URL, wait=8)
+            raw = await js(CREDITS_JS)
+            d = json.loads(raw) if raw else {"error": "no-result"}
+        d["key"] = key
+        d["url"] = url
+        return d
+    finally:
+        await c.ws.close()
+
+
+async def tool_credits(args):
+    keys = args.get("keys") or ALL_KEYS
+    alive = ensure_profiles(keys)
+    if not all(alive.get(k) for k in keys):
+        return {"error": "ada profil offline", "profiles": alive}
+    return await gather_keys(keys, credits_one)
+
 
 # ---------------------------------------------------------------------------
 # Generator + zoom
@@ -1393,6 +1438,11 @@ TOOLS = [
                                "auto_after": {"type": "boolean", "default": True}}),
     },
     {
+        "name": "viblo_credits",
+        "description": "Cek point/kredit Viblo semua akun lewat backend fetch-credit-analytics (credits_allocated, credits_balance, credits_used, ai image/video count) per profil.",
+        "inputSchema": schema({"keys": KEYS_PROP}),
+    },
+    {
         "name": "viblo_cancel_subscriptions",
         "description": "Batalkan subscription semua akun lewat backend cancel-user-subscription dan verifikasi isCancelled=1.",
         "inputSchema": schema({"keys": KEYS_PROP}),
@@ -1507,6 +1557,7 @@ DISPATCH = {
     "viblo_otp_verify": tool_otp_verify,
     "viblo_checkout_start": tool_checkout_start,
     "viblo_solve_captcha": tool_solve_captcha,
+    "viblo_credits": tool_credits,
     "viblo_cancel_subscriptions": tool_cancel_subscriptions,
     "viblo_set_generator": tool_set_generator,
     "viblo_set_zoom": tool_set_zoom,

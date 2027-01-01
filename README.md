@@ -170,6 +170,7 @@ OTP inbox: **`gmail_soma-header` → `uchitasetiawan640@gmail.com`**.
 | `viblo_otp_verify` | ketik OTP + klik Verify (paralel semua key) |
 | `viblo_checkout_start` | pilih Ultra → isi kartu → Start trial → solve hCaptcha otomatis → cancel + zoom + generator |
 | `viblo_solve_captcha` | solve hCaptcha checkout yang masih terbuka (NoneCap + CDP), opsional lanjut after_captcha |
+| `viblo_credits` | cek point/kredit semua akun (`fetch-credit-analytics`: allocated, balance, used, ai image/video) |
 | `viblo_cancel_subscriptions` | cancel subscription via backend + verifikasi |
 | `viblo_set_generator` | buka Video Generator + set Muse 2.0 / 20s / 9:16 / 720p |
 | `viblo_set_zoom` | set zoom Chrome 25% via prefs + restart |
