@@ -28,6 +28,9 @@ viblo-mcp/
 │   ├── goultra.py       # pilih Ultra (parallel)
 │   ├── fase2.py         # helper pilih plan
 │   └── driver.v2/f4.py  # isi kartu Stripe
+├── skill/viblo/
+│   ├── SKILL.md         # skill AI: cara pakai, alur, penanganan masalah
+│   └── viblo.md -> SKILL.md
 ├── config/opencode.example.json
 ├── install.sh
 ├── requirements.txt
@@ -67,6 +70,7 @@ pip install -r requirements.txt
 ```
 
 `install.sh`:
+- menyalin skill `skill/viblo/SKILL.md` ke `~/.config/opencode/skill/viblo/` (plus symlink `viblo.md`)
 - menyalin `helpers/` (termasuk `hcsolve.py`) ke `~/viblo/` (atau `$VIBLO_DIR`)
 - menyalin `mcp/viblo/server.py` + `generation.py` + `hcaptcha.py` ke `~/.config/opencode/mcp/viblo/`
 - membuat `~/viblo/accounts.py` dari `accounts.example.py` kalau belum ada
