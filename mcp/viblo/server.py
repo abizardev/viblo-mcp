@@ -756,7 +756,13 @@ async def tool_otp_verify(args):
         if not code:
             return {"error": "OTP code not found"}
         return await verify_code_one(key, code)
-    return await gather_keys(keys, one)
+    verified = await gather_keys(keys, one)
+    if args.get("auto_continue", True):
+        cont = [k for k, v in verified.items()
+                if isinstance(v, dict) and "postsign" in str(v.get("url", ""))]
+        if cont:
+            verified["_checkout"] = await tool_checkout_start({"keys": cont})
+    return verified
 
 
 async def fetch_subscription(key):
@@ -826,53 +832,67 @@ def parse_key_json_lines(text):
 
 
 async def tool_checkout_start(args):
+    """Tahap-aware: postsign -> Ultra -> kartu -> solve hCaptcha -> generator -> cancel.
+    Akun yang sudah premium (mis. sudah di video generator) langsung generator + cancel.
+    Akun yang sudah di checkout.stripe.com langsung solve tanpa goultra/isi kartu lagi."""
     keys = args.get("keys") or ALL_KEYS
     alive = ensure_profiles(keys)
     if not all(alive.get(k) for k in keys):
         return {"error": "ada profil offline", "profiles": alive}
 
-    # Sinkronkan targetId live ke tabs.json; Chromium restart mengubah targetId.
-    for key in keys:
-        try:
-            c = await vl.connect(cdp_url(key))
-            try:
-                target, sid, js = await page_session(c, ("viblo.ai", "app.viblo.ai"))
-                write_tab(key, target["targetId"])
-            finally:
-                await c.ws.close()
-        except Exception:
-            pass
-
-    r1 = await asyncio.to_thread(run_viblo_script, "goultra.py", keys)
-    go = parse_key_json_lines(r1.stdout)
-    reached = []
-    for k in keys:
-        d = go.get(k, {})
-        url = str(d.get("url_after") or d.get("url") or "")
-        if "checkout.stripe.com" in url:
-            reached.append(k)
-        elif k not in go and r1.returncode != 0:
-            go[k] = {"error": "goultra failed"}
-    out = {"ultra": {k: {kk: go.get(k, {}).get(kk) for kk in
-                         ("ultra", "url", "url_after", "skip", "page")}
-                    for k in keys}}
-
-    if not reached:
-        out["error"] = "tidak ada akun yang mencapai checkout.stripe.com"
-        out["stderr"] = (r1.stderr or "")[-400:]
+    stages = await gather_keys(keys, key_stage)
+    premium = [k for k in keys if (stages.get(k) or {}).get("stage") == "premium"]
+    at_checkout = [k for k in keys if (stages.get(k) or {}).get("stage") == "checkout"]
+    postsign = [k for k in keys if (stages.get(k) or {}).get("stage") == "postsign"]
+    out = {"stage_before": {k: (stages.get(k) or {}).get("stage") for k in keys},
+           "already_premium": list(premium)}
+    if not (premium or at_checkout or postsign):
+        out["error"] = "tidak ada akun siap: belum login / belum verifikasi OTP"
         return out
 
-    r2 = await asyncio.to_thread(run_viblo_script, "driver.v2/f4.py",
-                                 ["--fill", "--only"] + reached, 240)
-    out["fill_raw"] = (r2.stdout or "").splitlines()
-    out["stderr"] = ((r1.stderr or "") + (r2.stderr or ""))[-500:]
+    # 1. postsign: pilih Ultra -> Stripe
+    if postsign:
+        for key in postsign:
+            try:
+                c = await vl.connect(cdp_url(key))
+                try:
+                    target, sid, js = await page_session(c, ("viblo.ai", "app.viblo.ai"))
+                    write_tab(key, target["targetId"])
+                finally:
+                    await c.ws.close()
+            except Exception:
+                pass
+        r1 = await asyncio.to_thread(run_viblo_script, "goultra.py", postsign)
+        go = parse_key_json_lines(r1.stdout)
+        reached = []
+        for k in postsign:
+            d = go.get(k, {})
+            url = str(d.get("url_after") or d.get("url") or "")
+            if "checkout.stripe.com" in url:
+                reached.append(k)
+            elif k not in go and r1.returncode != 0:
+                go[k] = {"error": "goultra failed"}
+        out["ultra"] = {k: {kk: go.get(k, {}).get(kk) for kk in
+                            ("ultra", "url", "url_after", "skip", "page")}
+                        for k in postsign}
+        if reached:
+            r2 = await asyncio.to_thread(run_viblo_script, "driver.v2/f4.py",
+                                         ["--fill", "--only"] + reached, 240)
+            out["fill_raw"] = (r2.stdout or "").splitlines()
+            out["stderr"] = ((r1.stderr or "") + (r2.stderr or ""))[-500:]
+            at_checkout += reached
 
-    # hCaptcha diselesaikan otomatis (NoneCap lewat CDP) lalu lanjut cancel/zoom/generator.
-    solved = await gather_keys(reached, solve_captcha_one)
-    out["captcha_solver"] = solved
-    paid = [k for k, v in solved.items() if isinstance(v, dict) and v.get("paid")]
-    if paid:
-        out["after"] = await tool_after_captcha({"keys": paid})
+    # 2. checkout.stripe.com: selesaikan hCaptcha
+    solved = {}
+    if at_checkout:
+        solved = await gather_keys(at_checkout, solve_captcha_one)
+        out["captcha_solver"] = solved
+        premium += [k for k, v in solved.items()
+                    if isinstance(v, dict) and v.get("paid")]
+
+    # 3. generator dulu, cancel terakhir
+    if premium:
+        out["after"] = await tool_after_captcha({"keys": premium})
         out["stage"] = "done"
     else:
         out["stage"] = "checkout-pending"
@@ -1208,21 +1228,58 @@ async def tool_status(args):
     return await gather_keys(keys, status_one)
 
 
+def zoom_ready(st, percent):
+    try:
+        dpr = float((st or {}).get("dpr") or 0)
+    except Exception:
+        return False
+    expected = 1.5 * float(percent) / 100.0
+    return expected > 0 and abs(dpr - expected) <= expected * 0.3
+
+
+async def key_stage(key):
+    """Tahap akun tanpa mengubah halaman checkout: premium / postsign / checkout / logged_out."""
+    c = await vl.connect(cdp_url(key))
+    try:
+        target, sid, js = await page_session(c, ("app.viblo.ai", "viblo.ai"))
+        url = await js("location.href") or ""
+        if "checkout.stripe.com" in url:
+            return {"stage": "checkout", "url": url}
+        auth = json.loads(await js(READ_AUTH))
+        token = (auth.get("token") or "").strip()
+        user = auth.get("user") or {}
+        if token.startswith('"') and token.endswith('"'):
+            try:
+                token = json.loads(token)
+            except Exception:
+                pass
+        if not token or not user.get("id"):
+            return {"stage": "logged_out", "url": url}
+        d = json.loads(await js(FETCH_USER_JS % (json.dumps(token), json.dumps(user["id"]))))
+        return {"stage": "premium" if d.get("pay") == 1 else "postsign",
+                "url": url, "pay": d.get("pay"), "cancel": d.get("cancel")}
+    finally:
+        await c.ws.close()
+
+
 async def tool_after_captcha(args):
+    """Urutan: zoom 25% (kalau belum) -> Video Generator + set Muse/20s/9:16/720p -> cancel."""
     keys = args.get("keys") or ALL_KEYS
     zoom_percent = float(args.get("zoom_percent", ZOOM_DEFAULT_PERCENT))
-    out = {"cancel": {}, "zoom": {}, "generator": {}}
     alive = ensure_profiles(keys)
     if not all(alive.get(k) for k in keys):
         return {"error": "ada profil offline", "profiles": alive}
-    out["cancel"] = await gather_keys(keys, lambda k: cancel_one(k))
-    if zoom_percent and 25 <= zoom_percent <= 500:
-        out["zoom_restart"] = await apply_zoom_restart(zoom_percent, keys)
-        if not all(out["zoom_restart"]["profiles"].get(k) for k in keys):
+    out = {"zoom": {}, "generator": {}, "cancel": {}, "zoom_restart": None}
+    zs = await gather_keys(keys, zoom_state)
+    need = [k for k in keys if not zoom_ready(zs.get(k) or {}, zoom_percent)]
+    if zoom_percent and 25 <= zoom_percent <= 500 and need:
+        out["zoom_restart"] = await apply_zoom_restart(zoom_percent, need)
+        if not all(out["zoom_restart"]["profiles"].get(k) for k in need):
             out["error"] = "profil offline setelah restart"
             return out
     out["generator"] = await gather_keys(keys, lambda k: set_generator_key(k))
     out["zoom"] = await gather_keys(keys, zoom_state)
+    out["cancel"] = await gather_keys(keys, lambda k: cancel_one(k))
     out["stage"] = "done"
     return out
 
@@ -1317,7 +1374,7 @@ TOOLS = [
     },
     {
         "name": "viblo_otp_verify",
-        "description": "Ketik kode OTP ke 6 kotak (event keyboard asli), klik Verify. Kode bisa diberikan lewat codes atau diambil otomatis dari Gmail.",
+        "description": "Ketik kode OTP ke 6 kotak (event keyboard asli), klik Verify, lalu otomatis lanjut kalau sudah di postsign: pilih Ultra -> Stripe -> kartu -> solve hCaptcha -> zoom 25% + Video Generator -> cancel subscription. Set auto_continue=false untuk berhenti di postsign.",
         "inputSchema": schema({"keys": KEYS_PROP,
                                "codes": {"type": "object",
                                          "description": "{\"k1\":\"123456\"}; kalau kosong, fetch otomatis."},
@@ -1325,12 +1382,12 @@ TOOLS = [
     },
     {
         "name": "viblo_checkout_start",
-        "description": "Pilih Ultra, isi kartu Stripe, klik Start trial, selesaikan hCaptcha otomatis (NoneCap + CDP), verifikasi premium, lalu lanjut cancel + zoom 25% + set generator Muse/20s/9:16/720p.",
+        "description": "Tahap-aware dan tidak berhenti di postsign: postsign -> pilih Ultra -> isi kartu Stripe -> solve hCaptcha otomatis (NoneCap + CDP) -> zoom 25% + Video Generator (Muse/20s/9:16/720p) -> cancel subscription. Akun yang sudah premium / sudah di video generator langsung generator + cancel; akun yang masih di checkout langsung solve hCaptcha.",
         "inputSchema": schema({"keys": KEYS_PROP}),
     },
     {
         "name": "viblo_solve_captcha",
-        "description": "Selesaikan hCaptcha checkout Stripe otomatis lewat NoneCap + CDP: klik Start trial, klik checkbox, solve challenge (area/tile/drag) sampai token keluar, verifikasi premium, lalu (default) jalankan after_captcha (cancel, zoom 25%, generator Muse 20s/9:16/720p).",
+        "description": "Selesaikan hCaptcha checkout Stripe otomatis lewat NoneCap + CDP: klik Start trial, klik checkbox, solve challenge (area/tile/drag) sampai token keluar, verifikasi premium, lalu (default) jalankan after_captcha (zoom 25% + generator Muse 20s/9:16/720p, lalu cancel subscription).",
         "inputSchema": schema({"keys": KEYS_PROP,
                                "timeout": {"type": "integer", "default": 150},
                                "auto_after": {"type": "boolean", "default": True}}),
@@ -1358,7 +1415,7 @@ TOOLS = [
     },
     {
         "name": "viblo_after_captcha",
-        "description": "Langkah setelah operator menyelesaikan hCaptcha: cancel semua subscription, set Chrome zoom 25%, buka Video Generator, set Muse Video 2.0/20s/9:16/720p.",
+        "description": "Finalisasi akun premium: set Chrome zoom 25% (kalau belum), buka Video Generator + set Muse Video 2.0/20s/9:16/720p, lalu cancel subscription. Kalau akun sudah di video generator, tinggal panggil ini untuk cancel.",
         "inputSchema": schema({"keys": KEYS_PROP,
                                "zoom_percent": {"type": "number", "default": ZOOM_DEFAULT_PERCENT}}),
     },

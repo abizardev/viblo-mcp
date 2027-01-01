@@ -4,7 +4,7 @@ ACCOUNTS = [
     {"key": "k1", "email": "uchit.asetiawan.640@gmail.com", "name": "AbiZar Hakim"},
     {"key": "k2", "email": "uchitaset.iawan64.0@gmail.com", "name": "Rudi Santoso"},
     {"key": "k3", "email": "u.chitasetiawan640@gmail.com", "name": "Budi Pratama"},
-    {"key": "k4", "email": "uc.hitasetiawan.640@gmail.com", "name": "Janto Wijaya"},
+    {"key": "k4", "email": "uchitasetiawan640+k10@gmail.com", "name": "Janto Wijaya"},
     {"key": "k5", "email": "u.chitaset.iawan640@gmail.com", "name": "Dimas Saputra"},
     {"key": "k6", "email": "uc.hitasetiawan64.0@gmail.com", "name": "Eko Prasetyo"},
     {"key": "k7", "email": "uchitasetiawan640+k7@gmail.com", "name": "Fajar Nugroho"},

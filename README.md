@@ -195,10 +195,15 @@ OTP inbox: **`gmail_soma-header` → `uchitasetiawan640@gmail.com`**.
 ```text
 viblo_reset_profiles      (kalau mulai dari nol)
 viblo_signup_start
-viblo_otp_fetch
-viblo_otp_verify
-viblo_checkout_start      → checkout + solve hCaptcha + cancel + zoom + generator
+viblo_otp_verify          → verify OTP, lalu OTOMATIS lanjut sampai Video Generator + cancel
 ```
+
+`viblo_otp_verify` (default `auto_continue=true`) langsung meneruskan akun yang mendarat di
+`https://viblo.ai/postsign` ke `viblo_checkout_start`: pilih Ultra → Stripe → isi kartu →
+solve hCaptcha → zoom 25% + Video Generator (Muse/20s/9:16/720p) → cancel subscription.
+`viblo_checkout_start` tahap-aware: akun yang sudah premium / sudah di video generator
+langsung generator + cancel; akun yang masih di `checkout.stripe.com` langsung solve hCaptcha.
+`viblo_after_captcha` juga idempoten: kalau zoom 25% sudah aktif, tidak restart Chromium.
 
 `viblo_checkout_start` mengklik Start trial, mengklik checkbox hCaptcha, menangkap
 `/getcaptcha` lewat hook XHR di frame challenge, memanggil
