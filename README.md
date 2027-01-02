@@ -276,6 +276,20 @@ Count 1–4. Referensi image: path lokal atau URL.
 
 ---
 
+## Generate tanpa Chromium (token cache)
+
+Token Viblo adalah access token JWT tanpa refresh token (tidak ada cookie sesi). Token disimpan per key di `~/viblo/tokens.json` (`chmod 600`):
+
+```json
+{"k4": {"token": "<jwt>", "email": "user@gmail.com", "user_id": 123}}
+```
+
+- Disimpan otomatis oleh `viblo_otp_verify` setelah login berhasil, dan diperbarui saat `viblo_video_generate` / `viblo_video_extend` / `viblo_image_generate` / `viblo_generation_status` membaca token dari profil yang hidup.
+- Kalau profil mati tetapi key punya token cache, tool generate langsung pakai token cache tanpa menyalakan Chromium (`ensure_profiles` dilewati). Profil hidup tetap dibaca lebih dulu dan tokennya disegarkan.
+- Alur hemat: signup → `viblo_otp_verify` → `viblo_cancel_subscriptions` → `viblo_reset_profiles` (hapus data profil) → generate tetap jalan dari token.
+- Token berlaku sampai backend menolak (`401/403` → `not_logged_in`). Tidak bisa diperpanjang dari mesin lain; login ulang via profil/OTP lalu update `tokens.json`.
+- Jangan commit `tokens.json`.
+
 ## Catatan
 
 - Repo ini menyertakan konfigurasi akun uji, kartu/CVV, billing, dan token Composio di dalam `helpers/accounts.py` dan `config/opencode.example.json`.

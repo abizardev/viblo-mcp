@@ -728,6 +728,16 @@ async def verify_code_one(key, code):
         js = vl.mk_js(c, sid)
         url = await js("location.href")
         text = (await js("document.body.innerText")) or ""
+        try:
+            auth = json.loads(await js(READ_AUTH) or "{}")
+            tok = (auth.get("token") or "").strip()
+            if tok.startswith('"') and tok.endswith('"'):
+                tok = json.loads(tok)
+            user = auth.get("user") or {}
+            if tok and user.get("id"):
+                vgen.save_token(key, tok, user)
+        except Exception:
+            pass
         set_state(key, stage="otp-verified" if "postsign" in str(url) or "app.viblo.ai" in str(url)
                   else "otp-verify-pending", url=url)
         return {"key": key, "filled": filled, "verify": clicked, "url": url,
@@ -1331,37 +1341,37 @@ async def tool_after_captcha(args):
 
 async def tool_video_generate(args):
     key = args.get("key") or args.get("profile")
-    if key:
+    if key and not vgen.has_token(key):
         alive = ensure_profiles([key])
         if not alive.get(key):
-            return vgen.error_result("profile_offline", f"profil {key} belum nyala", {"key": key})
+            return vgen.error_result("profile_offline", f"profil {key} belum nyala dan tidak ada token cache", {"key": key})
     return await vgen.video_generate(args)
 
 
 async def tool_video_extend(args):
     key = args.get("key") or args.get("profile")
-    if key:
+    if key and not vgen.has_token(key):
         alive = ensure_profiles([key])
         if not alive.get(key):
-            return vgen.error_result("profile_offline", f"profil {key} belum nyala", {"key": key})
+            return vgen.error_result("profile_offline", f"profil {key} belum nyala dan tidak ada token cache", {"key": key})
     return await vgen.video_extend(args)
 
 
 async def tool_image_generate(args):
     key = args.get("key") or args.get("profile")
-    if key:
+    if key and not vgen.has_token(key):
         alive = ensure_profiles([key])
         if not alive.get(key):
-            return vgen.error_result("profile_offline", f"profil {key} belum nyala", {"key": key})
+            return vgen.error_result("profile_offline", f"profil {key} belum nyala dan tidak ada token cache", {"key": key})
     return await vgen.image_generate(args)
 
 
 async def tool_generation_status(args):
     key = args.get("key") or args.get("profile")
-    if key:
+    if key and not vgen.has_token(key):
         alive = ensure_profiles([key])
         if not alive.get(key):
-            return vgen.error_result("profile_offline", f"profil {key} belum nyala", {"key": key})
+            return vgen.error_result("profile_offline", f"profil {key} belum nyala dan tidak ada token cache", {"key": key})
     return await vgen.generation_status(args)
 
 

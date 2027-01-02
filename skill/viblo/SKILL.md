@@ -219,6 +219,15 @@ Batas model (dari katalog):
 - **Image**: `Seedream 5.5` kualitas 1K/2K/4K, ref ≤10; `GPT Image 2.6 Sunburst` / `Flare` 1K/2K, ref ≤4 (lebih dari 4 → `too_many_references`).
 - Output: gambar inline; video = poster first-frame inline + path `.mp4` di text.
 
+### H. Generate tanpa Chromium (token cache)
+
+- `viblo_otp_verify` menyimpan token ke `~/viblo/tokens.json`; generate/credits dari profil hidup juga menyegarkannya.
+- Format: `{"k4": {"token": "<jwt>", "email": "...", "user_id": 123}}` (`chmod 600`).
+- Profil mati + token cache ada → `viblo_video_generate` / `video_extend` / `image_generate` / `generation_status` jalan langsung tanpa `ensure_profiles`/Chromium.
+- Token = access token JWT tanpa refresh token; tidak ada cookie sesi. Berlaku sampai backend menolak (`401/403` → `not_logged_in`).
+- Alur hemat: signup → `viblo_otp_verify` → `viblo_cancel_subscriptions` → `viblo_reset_profiles` → generate dari token.
+- Cancel subscription tidak membunuh token. Jangan commit `tokens.json`.
+
 ## 6. Penanganan masalah (gejala → penyebab → langkah)
 
 | Gejala / error | Penyebab | Langkah |

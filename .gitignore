@@ -4,5 +4,6 @@ __pycache__/
 state.json
 tabs.json
 generations.json
+tokens.json
 ssl/
 .DS_Store

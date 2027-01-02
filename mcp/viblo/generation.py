@@ -25,6 +25,7 @@ import accounts as ac  # noqa: E402
 API_BASE = "https://backend.viblo.ai/api"
 OUT_DIR = os.path.expanduser("~/Downloads/viblo")
 JOB_FILE = os.path.join(VIBLO_DIR, "generations.json")
+TOKENS_FILE = os.path.join(VIBLO_DIR, "tokens.json")
 
 VIDEO_MODELS = {
     "muse-video-2": {
@@ -152,40 +153,97 @@ async def _page(c):
     return pages[0]
 
 
+# Token cache: access token Viblo (JWT tanpa refresh token) disimpan per key.
+# Setelah token tersimpan, generate tetap jalan walau profil Chromium dimatikan/dihapus.
+
+def load_tokens():
+    try:
+        with open(TOKENS_FILE) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_token(key, token, user=None):
+    token = (token or "").strip()
+    if not token:
+        return
+    user = user or {}
+    data = load_tokens()
+    data[key] = {"token": token, "email": user.get("email"),
+                 "user_id": user.get("id")}
+    tmp = TOKENS_FILE + ".tmp"
+    os.makedirs(os.path.dirname(TOKENS_FILE), exist_ok=True)
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, TOKENS_FILE)
+
+
+def cached_auth(key):
+    entry = load_tokens().get(key)
+    if isinstance(entry, dict):
+        token = (entry.get("token") or "").strip()
+        user = {"id": entry.get("user_id"), "email": entry.get("email")}
+    elif isinstance(entry, str):
+        token, user = entry.strip(), {}
+    else:
+        token, user = "", {}
+    if not token:
+        return None
+    return {"key": key, "token": token, "user": user,
+            "email": user.get("email"), "source": "cache"}
+
+
+def has_token(key):
+    return cached_auth(key) is not None
+
+
 async def profile_auth(key):
     if key not in ac.PROFILES:
         raise GenError("unknown_profile", f"profil {key} tidak dikenal")
+    err = None
     try:
         c = await vl.connect(ac.PROFILES[key]["cdp"])
     except Exception as e:
-        raise GenError("profile_offline", f"profil {key} belum nyala",
-                       {"key": key, "detail": str(e)})
-    try:
-        target = await _page(c)
-        sid = await vl.attach(c, target["targetId"])
-        js = vl.mk_js(c, sid)
-        auth = json.loads(await js(READ_AUTH) or "{}")
-        if not auth.get("token") or not (auth.get("user") or {}).get("id"):
-            for url in ("https://viblo.ai/", "https://app.viblo.ai/"):
-                await c.call("Page.navigate", sid=sid, url=url)
-                await asyncio.sleep(6)
-                sid = await vl.attach(c, target["targetId"])
-                js = vl.mk_js(c, sid)
-                auth = json.loads(await js(READ_AUTH) or "{}")
-                if auth.get("token") and (auth.get("user") or {}).get("id"):
-                    break
-        token = (auth.get("token") or "").strip()
-        if token.startswith('"') and token.endswith('"'):
-            token = json.loads(token)
-        user = auth.get("user") or {}
-        if not token or not user.get("id"):
-            raise GenError("not_logged_in",
-                           f"profil {key} belum login ke Viblo; jalankan viblo_login_start/signup dulu",
-                           {"key": key})
-        return {"key": key, "token": token, "user": user,
-                "email": user.get("email")}
-    finally:
-        await c.ws.close()
+        c = None
+        err = ("profile_offline", f"profil {key} belum nyala",
+               {"key": key, "detail": str(e)})
+    if c is not None:
+        try:
+            target = await _page(c)
+            sid = await vl.attach(c, target["targetId"])
+            js = vl.mk_js(c, sid)
+            auth = json.loads(await js(READ_AUTH) or "{}")
+            if not auth.get("token") or not (auth.get("user") or {}).get("id"):
+                for url in ("https://viblo.ai/", "https://app.viblo.ai/"):
+                    await c.call("Page.navigate", sid=sid, url=url)
+                    await asyncio.sleep(6)
+                    sid = await vl.attach(c, target["targetId"])
+                    js = vl.mk_js(c, sid)
+                    auth = json.loads(await js(READ_AUTH) or "{}")
+                    if auth.get("token") and (auth.get("user") or {}).get("id"):
+                        break
+            token = (auth.get("token") or "").strip()
+            if token.startswith('"') and token.endswith('"'):
+                token = json.loads(token)
+            user = auth.get("user") or {}
+            if token and user.get("id"):
+                save_token(key, token, user)
+                return {"key": key, "token": token, "user": user,
+                        "email": user.get("email"), "source": "profile"}
+            err = ("not_logged_in",
+                   f"profil {key} belum login ke Viblo; jalankan viblo_login_start/signup dulu",
+                   {"key": key})
+        finally:
+            await c.ws.close()
+    cached = cached_auth(key)
+    if cached:
+        return cached
+    if err:
+        raise GenError(*err)
+    raise GenError("not_logged_in", f"profil {key} belum login ke Viblo", {"key": key})
 
 
 # ---------------------------------------------------------------------------
